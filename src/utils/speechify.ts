@@ -48,6 +48,12 @@ export interface SpeechifyController {
 export interface SpeechifyOptions {
   /** Called when speech finishes naturally (not on pause or cancel). */
   readonly onEnd?: () => void;
+  /** Called on each word boundary with the absolute charIndex and length. */
+  readonly onBoundary?: (charIndex: number, charLength: number) => void;
+  /** Speech rate. Default 1. Valid range: 0.1–10. */
+  readonly rate?: number;
+  /** Character offset to start speaking from. Default 0. */
+  readonly startOffset?: number;
 }
 
 /**
@@ -62,7 +68,12 @@ export function speechify(
   options?: SpeechifyOptions
 ): SpeechifyController {
   const synthesis = window.speechSynthesis;
-  const utterance = new SpeechSynthesisUtterance(element.textContent || "");
+  const fullText = element.textContent || "";
+  const startOffset = options?.startOffset ?? 0;
+  const text = fullText.slice(startOffset);
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = options?.rate ?? 1;
 
   // Cancel any existing speech before starting new
   synthesis.cancel();
@@ -71,11 +82,17 @@ export function speechify(
   let didEnd = false;
 
   utterance.onboundary = (event) => {
-    const startIndex = event.charIndex;
-    const endIndex = event.charIndex + event.charLength;
-    const wordRange = getWordRange(element, startIndex, endIndex - startIndex);
+    if (event.name !== "word") return;
+
+    // Adjust charIndex back to full-text coordinates
+    const absoluteCharIndex = event.charIndex + startOffset;
+    const charLength = event.charLength;
+
+    const wordRange = getWordRange(element, absoluteCharIndex, charLength);
     const highlight = new Highlight(wordRange);
     CSS.highlights.set("speechify-word-highlight", highlight);
+
+    options?.onBoundary?.(absoluteCharIndex, charLength);
   };
 
   utterance.onend = () => {
@@ -89,8 +106,8 @@ export function speechify(
   // Highlight the full paragraph
   const wholeElementRange = document.createRange();
   wholeElementRange.selectNode(element);
-  const highlight = new Highlight(wholeElementRange);
-  CSS.highlights.set("speechify-paragraph-highlight", highlight);
+  const paragraphHighlight = new Highlight(wholeElementRange);
+  CSS.highlights.set("speechify-paragraph-highlight", paragraphHighlight);
 
   synthesis.speak(utterance);
 

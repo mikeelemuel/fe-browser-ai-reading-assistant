@@ -100,6 +100,35 @@ When positioning elements inside the Shadow DOM overlay (which uses `position: f
 - **Rationale**: `@crxjs/vite-plugin` has unreliable support for Vite 8. Manual multi-pass is more predictable.
 - **Build order**: popup (emptyOutDir: true) → content (emptyOutDir: false) → background (emptyOutDir: false) → copy static assets
 
+### Web Speech API: Mid-speech property changes require cancel+restart with charIndex offset
+- **Pattern**: `SpeechSynthesisUtterance` properties (`rate`, `pitch`, `voice`) cannot be changed after `speak()` is called. To modify mid-speech:
+  1. Track `charIndex` via `onboundary` events into a ref
+  2. `cancel()` current utterance → create new utterance with `text.slice(charIndex)` → set new properties → `speak()`
+  3. Offset all subsequent `onboundary` event indices by `startOffset` to maintain absolute text coordinates for CSS Highlights
+- **Edge case**: If `onboundary` never fires (some voices skip it), `charIndex` stays 0 and restart begins from the start — acceptable degradation.
+- **Chrome quirk**: Add a guard `if (event.name !== "word") return` in `onboundary` to filter out sentence-level boundary events that some voices emit.
+
+### Sibling component communication: React Context at ContentApp level
+- **Pattern**: When two sibling components need shared state (e.g., HoverPlayer owns speech controller, FloatingWidget controls speed), use a lightweight React Context at the `ContentApp` level.
+- **Rationale**: Zero new dependencies, keeps content script bundle small. Only 2 consumers means re-render cost is negligible. Avoids prop drilling through ContentApp and keeps siblings decoupled.
+- **Convention**: Place context files in `src/content/context/` with a `use[Feature]()` hook export.
+
+### Popovers/panels must not be children of `overflow: hidden` containers
+- **Pattern**: The `.floating-widget` uses `overflow: hidden` for its expand/collapse animation. Any absolutely-positioned child that renders *outside* the widget bounds (e.g., `right: calc(100% + 12px)`) will be clipped invisibly.
+- **Solution**: Render such elements as siblings in the parent `.floating-widget-container` using a React fragment (`<>...</>`) rather than as children of the overflow-hidden element.
+- **Applies to**: Any future popover, tooltip, dropdown, or panel triggered from within the floating widget.
+
+### Click-outside detection inside closed Shadow DOM requires `getRootNode()`
+- **Problem**: `document.addEventListener("pointerdown", ...)` with `e.composedPath().includes(element)` does NOT work inside a closed Shadow DOM. The document-level listener can't see elements within the shadow tree — every click appears "outside."
+- **Solution**: Use `element.getRootNode()` to get the shadow root, attach the listener there, and use `panel.contains(e.target)` for containment checks instead of `composedPath()`.
+- **Pattern**:
+  ```typescript
+  const rootNode = ref.current?.getRootNode() as ShadowRoot | Document;
+  rootNode?.addEventListener("pointerdown", handler, true);
+  // In handler: if (!panel.contains(e.target as Node)) { onClose(); }
+  ```
+- **Applies to**: Any click-outside, focus-trap, or dismiss-on-blur logic within the content script's Shadow DOM.
+
 ---
 
 ## Notes
